@@ -17,7 +17,7 @@ Sign in to GitHub with access to this repository. Check **Settings > System > Ab
 - **Portable:** Extract the ZIP to a folder and run `Fork.exe`. No setup is required.
 
 The [latest release](https://github.com/rusty-win-tools/Fork/releases/latest) includes standalone executables and checksums.
-To check a download, compare its `Get-FileHash` result in PowerShell with the entry for that filename in `SHA256SUMS.txt` (portable files) or `MSI-SHA256SUMS.txt` (installers).
+To check a download, compare its `Get-FileHash` result in PowerShell with the entry for that filename in `SHA256SUMS.txt`.
 
 ## Create and compare
 
@@ -61,6 +61,22 @@ Use ordinary Unicode file names on local Windows drives. Source, copy and app da
 The base records **names, types, byte counts and BLAKE3 hashes of primary file streams**, not historic contents, ACLs, timestamps or alternate-stream differences. A rename appears as removal plus addition. This is a content workflow, not an archival backup or a defense against another process deliberately tampering with local state. Limits per tree: 100,000 entries, 127 nested folder levels. Text preview: 4 MiB and 100,000 lines per side; hex preview: first 64 KiB. Full files are still hashed.
 
 Records, including paths and digests (`.fork`, or `.retired` after discard), appearance and the session lock live under `%LOCALAPPDATA%\Fork`. These local records are not encrypted. Backups and retained copies contain real user data. There is no telemetry, upload, background service or automatic merge.
+
+## Worksets and offline guide
+
+Open **Worksets** from the sidebar or press **Ctrl+Alt+J**. Search page names,
+saved worksets and the built-in guide. Press Enter to open the first matching page.
+Choose **Build**, add pages in the order you use them, rearrange the steps and
+save a named workset. Reopen it under **Saved** and choose a step to go there.
+Press **Ctrl+Alt+J** again to pick up at the next step. A step changes the view;
+it never automatically runs a command. Up to 24 worksets are stored locally in
+`worksets.txt` alongside appearance settings.
+
+To reuse inputs, drop them into the app first. **Attach last drop** adds up to
+64 local paths to a draft. Saving records the paths in plain text, not the files
+or unsaved changes. Review the list and use **Open inputs in this view** to send
+it through the normal drop handler. Existing format and item limits still apply.
+Removing a workset never removes source files.
 
 ## Build
 

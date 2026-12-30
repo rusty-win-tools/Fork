@@ -331,40 +331,38 @@ impl App {
             }
             kit::badge(ui, t, &format!("{} conflicts", self.counts[2]));
         });
-        ui.columns(2, |cols| {
+        let frame = |_| kit::card(t).inner_margin(Margin::symmetric(12, 8));
+        kit::framed_row(ui, 2, frame, |cols| {
             for (i, col) in cols.iter_mut().enumerate() {
                 let path = &scan.project.roots[i];
-                kit::card(t)
-                    .inner_margin(Margin::symmetric(12, 8))
-                    .show(col, |ui| {
-                        ui.set_min_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            if kit::glyph_button(ui, "\u{e8b7}", "Open this folder").clicked() {
-                                self.show_folder(&ctx, path.clone());
-                            }
-                            ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.y = 2.;
-                                ui.label(
-                                    RichText::new(format!(
-                                        "{}  ·  {} changed",
-                                        ["Original", "Working copy"][i],
-                                        self.counts[i]
-                                    ))
-                                    .color([t.series[2], t.series[0]][i])
-                                    .font(kit::bold(kit::BODY)),
-                                );
-                                let full = path.display().to_string();
-                                ui.add(Label::new(kit::small(t, &full)).truncate())
-                                    .on_hover_text(&full)
-                                    .context_menu(|ui| {
-                                        if ui.button("Copy path").clicked() {
-                                            ctx.copy_text(full);
-                                            ui.close();
-                                        }
-                                    });
-                            });
+                col.scope(|ui| {
+                    ui.horizontal(|ui| {
+                        if kit::glyph_button(ui, "\u{e8b7}", "Open this folder").clicked() {
+                            self.show_folder(&ctx, path.clone());
+                        }
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 2.;
+                            ui.label(
+                                RichText::new(format!(
+                                    "{}  ·  {} changed",
+                                    ["Original", "Working copy"][i],
+                                    self.counts[i]
+                                ))
+                                .color([t.series[2], t.series[0]][i])
+                                .font(kit::bold(kit::BODY)),
+                            );
+                            let full = path.display().to_string();
+                            ui.add(Label::new(kit::small(t, &full)).truncate())
+                                .on_hover_text(&full)
+                                .context_menu(|ui| {
+                                    if ui.button("Copy path").clicked() {
+                                        ctx.copy_text(full);
+                                        ui.close();
+                                    }
+                                });
                         });
                     });
+                });
             }
         });
         let filter = self.filter;
