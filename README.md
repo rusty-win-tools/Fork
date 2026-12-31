@@ -80,6 +80,23 @@ or unsaved changes. Review the list and use **Open inputs in this view** to send
 it through the normal drop handler. Existing format and item limits still apply.
 Removing a workset never removes source files.
 
+## WinUI 3 preview
+
+The optional WinUI 3 interface uses a local Rust engine. It stores its own settings
+and Worksets under `%LOCALAPPDATA%\Rusty\Fork.WinUI`. The release downloads
+still use the original interface; some features and shortcuts differ.
+
+From the repository root, with the .NET 10 SDK, Windows App Runtime 2, stable Rust
+for MSVC, Visual C++ tools and the Windows SDK:
+
+```powershell
+dotnet build .\winui\RustyFork.csproj -c Release -r win-x64
+cargo test --locked --release --manifest-path .\winui\engine\Cargo.toml
+```
+
+Open `RustyFork.exe` in the build output. Keep `rusty-fork-engine.exe` and
+the other output files beside it. Press **Ctrl+Alt+J** for Worksets and help.
+
 ## Build
 
 Use stable Rust with MSVC, Visual Studio C++ build tools and the Windows SDK resource compiler. Run `.\release.ps1` for a native release or `cargo test --locked` for tests. Dependencies include the vendored `pulse_ui` (egui/eframe), `rfd`, `blake3`, `similar`, `serde`/`serde_json`, `uuid`, `winreg` and Windows APIs. No other Rusty app is required. Tests use isolated fixtures under the checkout's `target` directory and never change Explorer settings.
