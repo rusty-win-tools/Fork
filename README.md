@@ -69,6 +69,13 @@ The base records **names, types, byte counts and BLAKE3 hashes of primary file s
 
 Records, including paths and digests (`.fork`, or `.retired` after discard), appearance and the session lock live under `%LOCALAPPDATA%\Rusty\Fork.WinUI`. These local records are not encrypted. Backups and retained copies contain real user data. There is no telemetry, upload, background service or automatic merge.
 
+## App updates
+
+**App updates > Check for updates** compares this copy with the latest stable release on GitHub.
+Turn on **Check automatically** for daily checks while the app is open and an in-app notice for each new version.
+Checks are optional and off by default. They request only this app's public release address, never upload
+your files or install anything. Check preferences and results are saved locally.
+
 ## Worksets and offline guide
 
 Open **Worksets** from the sidebar or press **Ctrl+Alt+J**. Search page names,
