@@ -168,6 +168,9 @@ public sealed partial class MainWindow
             menu.Items.Add(ForkMenu("Copy base BLAKE3", () => CopyForkText(baseline)));
     }
 
+    private static Grid ProjectColumns(string original, string working, bool header = false) =>
+        RustyUi.Cells((RustyUi.Cell(original, muted: header), 1), (RustyUi.Cell(working, muted: header), 1));
+
     private ListViewItem SavedProjectRow(JsonElement project)
     {
         string original = project.GetProperty("source").GetString() ?? "";
@@ -176,10 +179,11 @@ public sealed partial class MainWindow
         string title = $"{Path.GetFileName(original)}  →  {Path.GetFileName(working)}";
         var row = new ListViewItem
         {
-            Content = new StackPanel { Children = { Label(title), Caption(working) } },
-            HorizontalContentAlignment = HorizontalAlignment.Stretch
+            Style = StyleFor("ResultItem"), Padding = new(10, 6, 10, 6),
+            Content = ProjectColumns(Path.GetFileName(original), Path.GetFileName(working))
         };
-        AutomationProperties.SetName(row, $"{title}. {working}");
+        ToolTipService.SetToolTip(row, ProjectLabel(project));
+        AutomationProperties.SetName(row, $"{title}. Original: {original}. Working copy: {working}");
         row.DoubleTapped += async (_, _) => await GuardAsync(() => ScanProject(id));
         var menu = new MenuFlyout();
         menu.Items.Add(ForkMenu("Compare now", () => ScanProject(id)));
@@ -208,44 +212,72 @@ public sealed partial class MainWindow
 
     private Grid RecoveryPage()
     {
-        retainedPanel.Children.Add(recovery);
-        retainedPanel.Children.Add(Commands(ActionButton("Open retained copy", () => ForkTask("Checking retained folder…", async () =>
+        retainedPanel.Children.Add(RustyUi.Inset(recovery));
+        retainedPanel.Children.Add(RustyUi.Toolbar(ActionButton("Open retained copy", () => ForkTask("Checking retained folder…", async () =>
             await ShowFolder(await CallAsync(new { op = "retained" })))),
             ActionButton("Copy path", () => CopyForkText(retained)),
             Local("Dismiss", () => retainedPanel.Visibility = Visibility.Collapsed)));
-        failurePanel.Children.Add(failure);
+        failurePanel.Children.Add(RustyUi.Inset(failure));
         failurePanel.Children.Add(ActionButton("Copy failure details", () => CopyForkText(failure.Text)));
-        backupPanel.Children.Add(Commands(ActionButton("Open backup", () => Section("")),
-            ActionButton("Previous files", () => Section("previous")), ActionButton("Removed folders", () => Section("folders"))));
-        backupPanel.Children.Add(Commands(ActionButton("Staged files", () => Section("staged")),
-            ActionButton("Copy location", () => CopyForkText(openedBackup))));
+        backupPanel.Children.Add(RustyUi.Toolbar(ActionButton("Open backup", () => Section("")),
+            ActionButton("Previous files", () => Section("previous")), ActionButton("Removed folders", () => Section("folders")),
+            ActionButton("Staged files", () => Section("staged")), ActionButton("Copy location", () => CopyForkText(openedBackup))));
+        backupPanel.Children.Add(Heading("Reviewed actions"));
+        backupPanel.Children.Add(Hint("Review.txt lists planned actions, not completed steps."));
+        receipt.FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Consolas");
         AutomationProperties.SetName(receipt, "Reviewed actions from the backup receipt");
-        return ForkPage(Card(new StackPanel
+        backupPanel.Children.Add(receipt);
+        var picker = Card(new StackPanel
         {
             Spacing = 8,
             Children =
             {
-                Heading("Merge backups"), failurePanel,
-                PathText("After an interruption, rescan the project before retrying. The receipt lists reviewed actions, not completed steps. Check previous versions before recovering files manually."),
-                Commands(ActionButton("Choose backup folder", ChooseBackup), ActionButton("Project’s last backup", () => ReadBackup(lastBackup))),
-                backupLocation, backupPanel, receipt
+                Heading("Merge backups"),
+                RustyUi.Toolbar(ActionButton("Choose backup folder", ChooseBackup, true), ActionButton("Project’s last backup", () => ReadBackup(lastBackup))),
+                backupLocation
             }
-        }));
+        });
+        var guidance = RustyUi.Inset(new StackPanel
+        {
+            Spacing = 6,
+            Children =
+            {
+                Heading("Before retrying"),
+                PathText("Rescan the project after an interruption. Check previous versions and preserve newer edits before restoring files manually.")
+            }
+        });
+        return ForkPage(failurePanel, RustyUi.Pair(picker, guidance, 740, 1.3), backupPanel);
     }
 
     private Grid ForkGuide()
     {
         static Border Section(string name, string text) =>
             Card(new StackPanel { Spacing = 6, Children = { Heading(name), PathText(text) } });
-        return ForkPage(
-            Section("From File Explorer", "Drop a local folder anywhere or use Ctrl+O. You can also launch RustyFork.exe with the original folder as an argument. An optional second existing folder sets the copy’s parent. Choose a new name in Projects. This preview does not register a context menu."),
+        var topics = RustyUi.Tiles(new[]
+        {
+            Section("From File Explorer", "Drop a local folder anywhere or use Ctrl+O. You can also launch Fork with the original folder as an argument. An optional second existing folder sets the copy’s parent. Choose a new name in Projects. Fork does not register a context menu."),
             Section("Create an independent copy", "Preview reads the original and checks the destination without starting a copy. Review the complete file list and available space. Type CREATE to build and verify a new copy, including hidden items and empty folders. Open the working copy and use your usual editors."),
             Section("Compare to the saved base", "F5 rescans both folders. Copy changed and Original changed mean only that side differs from the base. A conflict means both changed differently. Inspect paths for the two versions and base digest. File/folder conflicts and case-only renames need manual resolution."),
             Section("Choose a direction", "Copy → Original brings work back. Original → Copy updates the copy. Switching direction clears checks. Select incoming checks all matching sender changes across pages, including removals. It skips conflicts and destination-only edits. Check individual children to include them."),
             Section("Review the destination", "The sender wins for each whole file. Check the required parent folders, removals and any overridden edits. Type MERGE or OVERRIDE as shown, then confirm. Changes may stop partway through. An interrupted operation does not roll back completed steps."),
             Section("Recover previous files", "A backup is created beside the destination. Recovery reads Review.txt, which lists planned actions, not completed steps. Check previous for old files, folders for removed empty directories and staged for pending versions. Preserve newer edits before copying anything back. A stopped initial copy may leave a Rusty Fork pending folder."),
             Section("Retire a project", "Review discard lists what will be retained. DISCARD renames the entire working folder beside itself and retires the project. It never deletes the copy, backups or original, and does not free space."),
-            Section("Keyboard", "Ctrl+F  Filter changes     Ctrl+Enter  Preview copy or review merge\nAlt+Left / Alt+Right  Previous or next path     Shift+F7 / F7  Previous or next change\nEsc  Back or cancel a read     Ctrl+B  Toggle the sidebar     Ctrl+Alt+J  Worksets"));
+            Card(new StackPanel
+            {
+                Spacing = 6, Children =
+                {
+                    Heading("Keyboard shortcuts"),
+                    Columns(Hint("Filter changes"), RustyUi.Badge("Ctrl+F")),
+                    Columns(Hint("Preview copy or review merge"), RustyUi.Badge("Ctrl+Enter")),
+                    Columns(Hint("Previous / next path"), RustyUi.Badge("Alt+Left / Alt+Right")),
+                    Columns(Hint("Previous / next change"), RustyUi.Badge("Shift+F7 / F7")),
+                    Columns(Hint("Back or cancel a read"), RustyUi.Badge("Esc")),
+                    Columns(Hint("Toggle sidebar"), RustyUi.Badge("Ctrl+B")),
+                    Columns(Hint("Worksets"), RustyUi.Badge("Ctrl+Alt+J"))
+                }
+            })
+        }, 345, 2);
+        return ForkPage(topics);
     }
 
     private Task SavedBackup()

@@ -15,10 +15,15 @@ public sealed partial class MainWindow
     private readonly TextBox name = new() { Header = "New working folder name", MaxLength = 255 };
     private readonly ListView projects = new() { MaxHeight = 190 };
     private readonly TextBlock projectDetails = PathText("");
+    private readonly StackPanel savedProjects = new() { Spacing = 8, Visibility = Visibility.Collapsed };
+    private readonly Border projectsEmpty = new();
     private readonly TextBlock warnings = PathText("");
-    private readonly TextBlock projectSummary = PathText("Open a saved project or create a working copy first.");
+    private readonly TextBlock projectSummary = PathText("");
+    private readonly Border projectFacts = new();
+    private readonly StackPanel noProject = new() { Spacing = 10 };
+    private readonly StackPanel projectHeader = new() { Spacing = 8, Visibility = Visibility.Collapsed };
     private readonly TextBlock watchStatus = PathText("");
-    private readonly StackPanel openLocations = new() { Orientation = Orientation.Horizontal, Spacing = 8, Visibility = Visibility.Collapsed };
+    private readonly Panel openLocations = RustyUi.Toolbar();
     private readonly StackPanel changes = new() { Spacing = 10, Visibility = Visibility.Collapsed };
     private readonly ContentControl snapshot = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
     private readonly TextBox query = new() { PlaceholderText = "Search relative paths" };
@@ -27,9 +32,16 @@ public sealed partial class MainWindow
         Items = { "Differences", "Copy changed", "Original changed", "Conflicts", "All paths" }, SelectedIndex = 0
     };
     private readonly ComboBox direction = new() { Items = { "Copy → Original", "Original → Copy" }, SelectedIndex = 0 };
-    private readonly ListView entries = new() { Height = 270 };
+    private readonly ListView entries = new() { MaxHeight = 300 };
     private readonly TextBlock rowInfo = PathText("");
+    private readonly Border changeHeader = new();
+    private readonly Border noChanges = new();
+    private readonly Border rowDetails = new();
+    private readonly StackPanel selectedPath = new() { Spacing = 8 };
+    private readonly Button previousChanges = new() { Content = "Previous" };
+    private readonly Button nextChanges = new() { Content = "Next" };
     private readonly TextBlock changeRange = PathText("");
+    private readonly TextBlock checkedCount = PathText("");
     private readonly HashSet<int> selected = [];
     private JsonElement[] library = [], shown = [];
     private string projectId = "", activeQuery = "";
@@ -42,18 +54,19 @@ public sealed partial class MainWindow
         Text = text, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, VerticalAlignment = VerticalAlignment.Center
     };
 
-    private static StackPanel Commands(params FrameworkElement[] items)
+    private static TextBlock Hint(string text)
     {
-        var bar = new StackPanel { Spacing = 8, Orientation = Orientation.Horizontal };
-        foreach (var item in items) bar.Children.Add(item);
-        return bar;
+        var hint = Caption(text);
+        hint.TextWrapping = TextWrapping.Wrap;
+        hint.TextTrimming = TextTrimming.None;
+        return hint;
     }
 
-    private static Grid Columns(FrameworkElement left, FrameworkElement right, bool equal = false)
+    private static Grid Columns(FrameworkElement left, FrameworkElement right)
     {
         var grid = new Grid { ColumnSpacing = 12 };
         grid.ColumnDefinitions.Add(new ColumnDefinition());
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = equal ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Grid.SetColumn(right, 1);
         grid.Children.Add(left);
         grid.Children.Add(right);
@@ -62,14 +75,44 @@ public sealed partial class MainWindow
 
     private Button Local(string label, Action work) => ActionButton(label, () => { work(); return Task.CompletedTask; });
 
+    private static Grid Versions(string first, string second, string baseline, string left = "Original", string right = "Working copy")
+    {
+        static Border Value(string title, string detail) => RustyUi.Inset(new StackPanel
+        {
+            Spacing = 4, Children = { Heading(title), PathText(detail) }
+        });
+        return RustyUi.Tiles(new[] { Value(left, first), Value(right, second), Value("Base", baseline) }, 210, 3);
+    }
+
+    private static Grid CurrentVersions(JsonElement item)
+    {
+        var details = item.GetProperty("details");
+        return Versions(details[0].GetString() ?? "", details[1].GetString() ?? "", details[2].GetString() ?? "");
+    }
+
     private Grid ForkPage(params FrameworkElement[] children)
     {
-        var body = new StackPanel { Spacing = 12 };
+        var body = new StackPanel { Spacing = 12, Padding = new(0, 0, 6, 4) };
         foreach (var child in children) body.Children.Add(child);
         var scroll = new ScrollViewer { Content = body, HorizontalScrollMode = ScrollMode.Disabled };
+        int pageIndex = forkPages.Count;
+        scroll.SizeChanged += (_, args) =>
+        {
+            var height = args.NewSize.Height;
+            switch (pageIndex)
+            {
+                case 0: projects.MaxHeight = Math.Clamp(height - 325, 180, 580); break;
+                case 1: entries.MaxHeight = Math.Clamp(height - 370, 190, 740); break;
+                case 2: lines.Height = Math.Clamp(height - 345, 200, 800); break;
+                case 3: actions.MaxHeight = Math.Clamp(height - 280, 180, 650); break;
+                case 4: receipt.Height = Math.Clamp(height - 275, 200, 750); break;
+            }
+        };
         var progress = new ProgressBar();
         var label = Caption("");
         label.VerticalAlignment = VerticalAlignment.Center;
+        label.TextWrapping = TextWrapping.Wrap;
+        label.MaxLines = 2;
         var cancel = ActionButton("Cancel", CancelJob);
         var activity = new StackPanel
         {
@@ -192,7 +235,7 @@ public sealed partial class MainWindow
         {
             field.TextChanged += (_, _) => { if (required == "CREATE") ClearReview(); };
         }
-        var chooseParent = ActionButton("Choose copy parent", async () =>
+        var chooseParent = ActionButton("Browse", async () =>
         {
             if (await OpenFolderAsync() is not string folder) return;
             if (source.Text.Length == 0) { Notify("Choose an original first."); return; }
@@ -203,32 +246,56 @@ public sealed partial class MainWindow
                 await StageForkInputs([source.Text, Path.Combine(folder, name.Text)], false);
             }
         });
+        var chooseSource = ActionButton("Browse", PickOriginal);
+        chooseParent.VerticalAlignment = chooseSource.VerticalAlignment = VerticalAlignment.Bottom;
+        AutomationProperties.SetName(chooseSource, "Choose original folder");
+        ToolTipService.SetToolTip(chooseSource, "Choose original folder (Ctrl+O)");
+        AutomationProperties.SetName(chooseParent, "Choose parent for the working copy");
+        ToolTipService.SetToolTip(chooseParent, "Choose parent for the working copy");
+        parent.PlaceholderText = "Directory for the new folder";
+        name.PlaceholderText = "A folder that does not exist yet";
         AutomationProperties.SetName(projects, "Saved working copies");
+        var savedBackup = ActionButton("Last backup", SavedBackup);
         projects.SelectionChanged += (_, _) =>
         {
-            if (projects.SelectedIndex >= 0) projectDetails.Text = ProjectLabel(library[projects.SelectedIndex]);
+            if (projects.SelectedIndex < 0) return;
+            var selectedProject = library[projects.SelectedIndex];
+            projectDetails.Text = ProjectLabel(selectedProject);
+            savedBackup.Visibility = ShowIf(selectedProject.GetProperty("backup").GetString() is { Length: > 0 });
         };
-        return ForkPage(Card(new StackPanel
+        var preview = ActionButton("Preview full copy", PreviewCopy, true);
+        ToolTipService.SetToolTip(preview, "Preview full copy (Ctrl+Enter)");
+        var draft = Card(new StackPanel
+        {
+            Spacing = 10,
+            Children =
+            {
+                Heading("New working copy"), Hint("Drop an original folder, optionally followed by the copy’s parent."),
+                Columns(source, chooseSource), Columns(parent, chooseParent), name,
+                Hint("Hidden files and empty folders are included. Links and existing destinations are not allowed."),
+                RustyUi.Toolbar(preview, ActionButton("Suggest location", () => ReviewForkInputs([source.Text])), ActionButton("Clear", ClearDraft))
+            }
+        });
+        draft.VerticalAlignment = VerticalAlignment.Top;
+        projectsEmpty.Child = RustyUi.Empty("\uE8B7", "No saved projects",
+            "Create and verify a working copy to track changes against its original folder.");
+        var titles = RustyUi.Inset(ProjectColumns("Original", "Working copy", true));
+        titles.Padding = new(10, 6, 10, 6);
+        savedProjects.Children.Add(titles);
+        savedProjects.Children.Add(projects);
+        savedProjects.Children.Add(RustyUi.Inset(projectDetails));
+        savedProjects.Children.Add(RustyUi.Toolbar(ActionButton("Open and rescan", OpenProject, true),
+            ActionButton("Original", () => OpenSaved(0)), ActionButton("Working copy", () => OpenSaved(1)), savedBackup));
+        var saved = Card(new StackPanel
         {
             Spacing = 8,
             Children =
             {
-                Heading("Independent working copy"), PathText("Drop an original folder, optionally followed by its copy’s parent. Hidden files and empty folders are included. No links or existing destinations."),
-                Columns(source, ActionButton("Select original", PickOriginal)), Columns(parent, chooseParent),
-                Columns(name, ActionButton("Preview full copy", PreviewCopy, true)),
-                Commands(ActionButton("Suggest location", () => ReviewForkInputs([source.Text])), ActionButton("Clear", ClearDraft)),
-                Caption("Ctrl+O  Choose original     Ctrl+Enter  Preview     F5  Refresh projects")
+                Columns(Heading("Saved projects"), ActionButton("Refresh", LoadProjects)), warnings, projectsEmpty, savedProjects
             }
-        }), Card(new StackPanel
-        {
-            Spacing = 8,
-            Children =
-            {
-                Columns(Heading("Saved projects"), ActionButton("Refresh", LoadProjects)), warnings, projects, projectDetails,
-                Commands(ActionButton("Open and rescan", OpenProject), ActionButton("Original", () => OpenSaved(0)),
-                    ActionButton("Working copy", () => OpenSaved(1)), ActionButton("Last backup", SavedBackup))
-            }
-        }), retainedPanel);
+        });
+        saved.VerticalAlignment = VerticalAlignment.Top;
+        return ForkPage(retainedPanel, RustyUi.Pair(draft, saved, 770));
     }
 
     private static string ProjectLabel(JsonElement info)
@@ -249,8 +316,9 @@ public sealed partial class MainWindow
         projects.Items.Clear();
         library = result.GetProperty("projects").EnumerateArray().ToArray();
         foreach (var project in library) projects.Items.Add(SavedProjectRow(project));
-        if (library.Length == 0) projectDetails.Text = "No projects in this preview yet.";
-        else projects.SelectedIndex = Math.Max(0, Array.FindIndex(library, item => item.GetProperty("project").GetString() == id));
+        projectsEmpty.Visibility = ShowIf(library.Length == 0);
+        savedProjects.Visibility = ShowIf(library.Length != 0);
+        if (library.Length > 0) projects.SelectedIndex = Math.Max(0, Array.FindIndex(library, item => item.GetProperty("project").GetString() == id));
     }
 
     private Task PreviewCopy() => ForkTask("Checking the original and destination…", async () =>
@@ -293,7 +361,9 @@ public sealed partial class MainWindow
         shown = [];
         changes.Visibility = Visibility.Collapsed;
         openLocations.Visibility = Visibility.Collapsed;
-        projectSummary.Text = "Open a project or rescan to refresh the file list.";
+        projectHeader.Visibility = Visibility.Collapsed;
+        noProject.Visibility = Visibility.Visible;
+        projectSummary.Text = "";
         projectSummary.ContextFlyout = null;
         watchStatus.Text = "";
         ClearReview();
@@ -323,9 +393,12 @@ public sealed partial class MainWindow
         lastBackup = info.GetProperty("backup").GetString() ?? "";
         foldersMatch = data.GetProperty("copy").GetInt32() == 0 && data.GetProperty("original").GetInt32() == 0
             && data.GetProperty("conflicts").GetInt32() == 0;
-        projectSummary.Text = ProjectLabel(info) + $"\n{data.GetProperty("count").GetInt32():N0} paths  ·  "
-            + $"{data.GetProperty("copy").GetInt32():N0} copy changes  ·  {data.GetProperty("original").GetInt32():N0} original changes  ·  "
-            + $"{data.GetProperty("conflicts").GetInt32():N0} conflicts";
+        projectSummary.Text = ProjectLabel(info);
+        projectFacts.Child = RustyUi.Toolbar(
+            RustyUi.Badge($"{data.GetProperty("count").GetInt32():N0} paths"),
+            RustyUi.Badge($"{data.GetProperty("copy").GetInt32():N0} copy changes"),
+            RustyUi.Badge($"{data.GetProperty("original").GetInt32():N0} original changes"),
+            RustyUi.Badge($"{data.GetProperty("conflicts").GetInt32():N0} conflicts"));
         var menu = new MenuFlyout();
         menu.Items.Add(ForkMenu("Copy original folder path", () => CopyForkText(info.GetProperty("source").GetString() ?? "")));
         menu.Items.Add(ForkMenu("Copy working folder path", () => CopyForkText(info.GetProperty("copy").GetString() ?? "")));
@@ -335,6 +408,8 @@ public sealed partial class MainWindow
         query.Text = "";
         filter.SelectedIndex = direction.SelectedIndex = 0;
         snapshot.IsEnabled = true;
+        noProject.Visibility = Visibility.Collapsed;
+        projectHeader.Visibility = Visibility.Visible;
         changes.Visibility = Visibility.Visible;
         openLocations.Visibility = Visibility.Visible;
         openLocations.Children[2].Visibility = ShowIf(lastBackup.Length > 0);
@@ -348,13 +423,23 @@ public sealed partial class MainWindow
         openLocations.Children.Add(ActionButton("Open working copy", () => OpenLocation(1)));
         openLocations.Children.Add(ActionButton("Original folder", () => OpenLocation(0)));
         openLocations.Children.Add(ActionButton("Last backup", () => ReadBackup(lastBackup)));
+        noProject.Children.Add(RustyUi.Empty("\uE8AB", "No current comparison",
+            "Open a saved project or create a working copy first. Rescan an open project to refresh its file list."));
+        noProject.Children.Add(Local("Choose project", () => GoTo(0)));
+        projectHeader.Children.Add(projectFacts);
+        projectHeader.Children.Add(RustyUi.Pair(projectSummary, openLocations, 720, 1.3));
+        projectHeader.Children.Add(watchStatus);
         AutomationProperties.SetName(query, "Filter changes by path");
         AutomationProperties.SetName(filter, "Change type");
         AutomationProperties.SetName(direction, "Merge direction");
         AutomationProperties.SetName(entries, "Original and working copy changes");
         entries.SelectionChanged += (_, _) =>
         {
-            if (entries.SelectedIndex >= 0) rowInfo.Text = ItemDescription(shown[entries.SelectedIndex]);
+            selectedPath.Visibility = ShowIf(entries.SelectedIndex >= 0);
+            if (entries.SelectedIndex < 0) return;
+            var item = shown[entries.SelectedIndex];
+            rowInfo.Text = $"{item.GetProperty("name").GetString()}  ·  {item.GetProperty("status").GetString()}";
+            rowDetails.Child = CurrentVersions(item);
         };
         direction.SelectionChanged += (_, _) =>
         {
@@ -389,32 +474,38 @@ public sealed partial class MainWindow
             entries.SelectedItem = args.ClickedItem;
             await GuardAsync(Inspect);
         };
-        var pages = Commands(ActionButton("Previous", () => PageChanges(-100)), ActionButton("Next", () => PageChanges(100)));
-        var actions = Commands(ActionButton("Select incoming", Incoming), Local("Clear checks", ClearSelection),
-            ActionButton("Review merge", ReviewMerge, true));
+        previousChanges.Click += async (_, _) => await GuardAsync(() => PageChanges(-100));
+        nextChanges.Click += async (_, _) => await GuardAsync(() => PageChanges(100));
+        changeHeader.Style = StyleFor("Inset");
+        changeHeader.Padding = new(10, 6, 10, 6);
+        changeHeader.Child = ChangeColumns(new Border { Width = 32 }, "Relative path", "Status", "Original", "Working copy", true);
+        selectedPath.Children.Add(Columns(rowInfo, ActionButton("Inspect path", Inspect)));
+        selectedPath.Children.Add(rowDetails);
+        ToolTipService.SetToolTip(query, "Search relative paths (Ctrl+F)");
+        direction.Header = "Merge direction";
+        var merge = ActionButton("Review merge", ReviewMerge, true);
+        ToolTipService.SetToolTip(merge, "Review merge (Ctrl+Enter)");
+        var mergeActions = RustyUi.Toolbar(ActionButton("Select incoming", Incoming), Local("Clear checks", ClearSelection), merge);
+        mergeActions.VerticalAlignment = VerticalAlignment.Bottom;
         changes.Children.Add(Card(new StackPanel
         {
             Spacing = 8,
             Children =
             {
-                Row(filter, query, Commands(ActionButton("Filter", Search), ActionButton("Reset", ResetFilter))), Columns(changeRange, pages), entries,
-                Columns(Heading("Selected path"), ActionButton("Inspect path", Inspect)), rowInfo
+                Row(filter, query, RustyUi.Toolbar(ActionButton("Filter", Search), ActionButton("Reset", ResetFilter))),
+                Columns(changeRange, RustyUi.Toolbar(previousChanges, nextChanges)),
+                changeHeader, entries, noChanges,
+                RustyUi.Pair(direction, mergeActions, 600, .55),
+                Hint("Switching direction clears checks. Select incoming includes all matching sender edits and removals, excluding conflicts. Check folder contents individually."),
+                selectedPath
             }
         }));
-        changes.Children.Add(Card(new StackPanel
-        {
-            Spacing = 8,
-            Children =
-            {
-                Heading("Merge direction"), direction, actions,
-                PathText("Select incoming checks all matching sending-side edits, including removals. Conflicts are excluded. A checked folder does not select children.")
-            }
-        }));
-        changes.Children.Add(ActionButton("Review discard…", ReviewDiscard));
+        changes.Children.Add(Columns(Hint("Retiring the project keeps the working folder under a new name."),
+            ActionButton("Review discard…", ReviewDiscard)));
         snapshot.Content = changes;
         return ForkPage(Card(new StackPanel { Spacing = 8, Children =
         {
-            Columns(Heading("Project snapshot"), ActionButton("Rescan", Rescan)), projectSummary, openLocations, watchStatus
+            Columns(Heading("Project snapshot"), ActionButton("Rescan", Rescan)), noProject, projectHeader
         } }), snapshot);
     }
 
@@ -462,23 +553,38 @@ public sealed partial class MainWindow
 
     private void ShowRange()
     {
-        string range = total > 0 ? $"{offset + 1:N0}–{offset + shown.Length:N0} of {total:N0}"
-            : foldersMatch && activeFilter == 0 && activeQuery.Length == 0 ? "Folders match." : "No matching paths.";
-        changeRange.Text = $"{range}  ·  {selected.Count:N0} checked across filters";
+        checkedCount.Text = $"{selected.Count:N0} checked across filters";
+        changeRange.Text = total > 0 ? $"{offset + 1:N0}–{offset + shown.Length:N0} of {total:N0}  ·  {checkedCount.Text}" : checkedCount.Text;
     }
+
+    private static Grid ChangeColumns(FrameworkElement check, string path, string state, string original, string working, bool header = false) =>
+        Row(check, RustyUi.Cells((RustyUi.Cell(path, muted: header), 2.7), (RustyUi.Cell(state, muted: true), 1.5),
+            (RustyUi.Cell(original, numeric: true, muted: header), 1.1),
+            (RustyUi.Cell(working, numeric: true, muted: header), 1.15)), new Grid());
 
     private void DisplayChanges()
     {
         int prior = entries.SelectedIndex;
         entries.Items.Clear();
-        rowInfo.Text = total == 0 ? "Rescan after making edits. Choose All paths to inspect matching entries." : "Select a path for details.";
+        changeHeader.Visibility = entries.Visibility = selectedPath.Visibility = ShowIf(shown.Length > 0);
+        previousChanges.Visibility = nextChanges.Visibility = ShowIf(total > 100);
+        previousChanges.IsEnabled = offset > 0;
+        nextChanges.IsEnabled = offset + shown.Length < total;
+        noChanges.Visibility = ShowIf(total == 0);
+        if (total == 0)
+        {
+            bool match = foldersMatch && activeFilter == 0 && activeQuery.Length == 0;
+            noChanges.Child = match
+                ? RustyUi.Empty("\uE73A", "Folders match", "Choose All paths to inspect matching entries, or rescan after making edits.")
+                : RustyUi.Empty("\uE721", "No matching paths", "Try another search or switch to All paths.");
+        }
         foreach (var item in shown)
         {
             int index = item.GetProperty("index").GetInt32();
             var key = item.GetProperty("name").GetString() ?? "";
             var check = new CheckBox
             {
-                IsEnabled = item.GetProperty("selectable").GetBoolean(), IsChecked = selected.Contains(index), MinWidth = 32
+                IsEnabled = item.GetProperty("selectable").GetBoolean(), IsChecked = selected.Contains(index), MinWidth = 32, Width = 32
             };
             AutomationProperties.SetName(check, $"Include {key} in the merge review");
             check.Click += (_, _) =>
@@ -489,19 +595,15 @@ public sealed partial class MainWindow
                 ShowRange();
             };
             var sizes = item.GetProperty("sizes");
-            var body = new StackPanel
-            {
-                Children = { new TextBlock { Text = key, TextTrimming = TextTrimming.CharacterEllipsis },
-                    Caption($"Original: {sizes[0].GetString()}    Copy: {sizes[1].GetString()}") }
-            };
             var state = item.GetProperty("status").GetString() ?? "";
             var row = new ListViewItem
             {
-                Content = Row(check, body, Caption(state)), HorizontalContentAlignment = HorizontalAlignment.Stretch
+                Content = ChangeColumns(check, key, state, sizes[0].GetString() ?? "", sizes[1].GetString() ?? ""),
+                Style = StyleFor("ResultItem"), Padding = new(10, 3, 10, 3)
             };
             ChangeMenu(row, item);
             ToolTipService.SetToolTip(row, ItemDescription(item));
-            AutomationProperties.SetName(row, $"{key}, {state}");
+            AutomationProperties.SetName(row, $"{key}, {state}, original: {sizes[0].GetString()}, working copy: {sizes[1].GetString()}");
             entries.Items.Add(row);
         }
         if (shown.Length > 0) entries.SelectedIndex = Math.Clamp(prior, 0, shown.Length - 1);
